@@ -1,7 +1,8 @@
 
-from typing import Tuple, List
+from typing import Tuple, List, Dict
 from collections.abc import Callable
 from math import sqrt, sin, radians
+from matplotlib import pyplot as plt
 
 import time
 
@@ -132,6 +133,7 @@ class Terrain:
 
 class SimulationInput:
     # engine parameters
+    throttle_subdivision : int
     engine_torque_approx : Tuple[Tuple[float, float, float]]
     engine_speed_range : Tuple[float, float]
     engine_friction : float
@@ -144,6 +146,7 @@ class SimulationInput:
     transmission_gear_ratios : Tuple[float]
     transmission_number_of_gears : int
     diff_gear_ratio : float
+    starting_gear: int
     # drag estimation
     drag_acceleration : Callable[[float], float]
     # Precalculated simulation values
@@ -155,7 +158,8 @@ class SimulationInput:
     set_speed: float
     V0: float
 
-    def __init__(self, car: Car, terrain: Terrain, set_speed: float, V0: float):
+    def __init__(self, car: Car, terrain: Terrain, set_speed: float, V0: float, throttle_subdivision: int):
+        self.throttle_subdivision = throttle_subdivision
         # Car
         self.engine_speed_range = car.engine_speed_range
         self.engine_friction = car.engine_friction
@@ -207,6 +211,14 @@ class SimulationInput:
         # Target speed and start speed
         self.set_speed = set_speed
         self.V0 = V0
+        # fresh gearing issues
+        self.starting_gear = -1
+        self.gear_change_indicators = (self.engine_speed_range[0] + (self.engine_speed_range[1] - self.engine_speed_range[0])*0.1, self.engine_speed_range[1] - (self.engine_speed_range[1] - self.engine_speed_range[0])*0.1)
+        w = self.gear_change_indicators[1] + 1
+        while w > self.gear_change_indicators[1]:
+            self.starting_gear += 1
+            w = self.B * self.V0 * self.transmission_gear_ratios[self.starting_gear]
+        
 
     def interp1_torque(self, w):
         if (w < self.engine_speed_range[0]) or (w > self.engine_speed_range[1]):
@@ -227,20 +239,17 @@ class SimulationInput:
 
 
 class Result:
-    K: List[float]
-    B: List[int]
+    K: List[int]
 
-    def __init__(self, K: List[int], B: List[int]):
+    def __init__(self, K: List[int]):
         self.K = K
-        self.B = B
 
     def expand_to_size(self, n: int):
-        l = len(self.K);
-        result = Result([0]*n, [0]*n)
+        l = len(self.K)
+        result = Result([0]*n)
         for i in range(0, n):
             k = (i * l) // n
             result.K[i] = self.K[k]
-            result.B[i] = self.B[k]
         return result
 
     def __repr__(self):
@@ -250,9 +259,11 @@ class Result:
 
 
 
-def sim(input: SimulationInput, result: Result) -> float:
+def sim(input: SimulationInput, result: Result) -> Tuple[float, Dict]:
     if len(result.K) != len(input.a_terr):
         result = result.expand_to_size(len(input.a_terr))
+
+    return_dict = {"gaz":[], "bieg":[], "V":[], "w":[], "a":[], "dt":[], "paliwo":[], "SQE_V":[]}
     
     SQE_speed = 0
     fuel_used = 0
@@ -261,93 +272,36 @@ def sim(input: SimulationInput, result: Result) -> float:
     generated_torque = 0
     w = 0 # engine speed in [rad/s]
     a = 0
+    current_gear = input.starting_gear
     current_gear_ratio = 0
+    current_throttle = 0
     for k in range(len(result.K)):
-        current_gear_ratio = input.transmission_gear_ratios[result.B[k]]
+        current_gear_ratio = input.transmission_gear_ratios[current_gear]
+        current_throttle = result.K[k] / input.throttle_subdivision
         w = input.B * last_V * current_gear_ratio
         generated_torque = input.interp1_torque(w)
-        a = input.A * current_gear_ratio * ((generated_torque*result.K[k]) - input.engine_friction - (input.engine_dynamic_friction*w) - (input.engine_brake_torque * (result.K[k] == 0))) + input.a_terr[k] + input.drag_acceleration(last_V)
+        a = input.A * current_gear_ratio * ((generated_torque*current_throttle) - input.engine_friction - (input.engine_dynamic_friction*w) - (input.engine_brake_torque * (current_throttle == 0))) + input.a_terr[k] + input.drag_acceleration(last_V)
         V = sqrt((last_V*last_V) + (2*a*input.distance_interval))
         t = (V - last_V) / a
-        SQE_speed += (V - input.set_speed)**2
-        fuel_used += generated_torque * result.K[k] * w * t / (input.interp1_burn_efficiency(result.K[k]) * input.fuel_energy_density)
+        SQE_speed += (V - input.set_speed)**2 / 1000
+        fuel_used += generated_torque * current_throttle * w * t / (input.interp1_burn_efficiency(current_throttle) * input.fuel_energy_density)
         last_V = V
 
-    return SQE_speed + fuel_used
+        return_dict["gaz"].append(current_throttle)
+        return_dict["bieg"].append(current_gear)
+        return_dict["w"].append(w)
+        return_dict["a"].append(a)
+        return_dict["dt"].append(t)
+        return_dict["V"].append(V)
+        return_dict["paliwo"].append(generated_torque * current_throttle * w * t / (input.interp1_burn_efficiency(current_throttle) * input.fuel_energy_density))
+        return_dict["SQE_V"].append((V - input.set_speed)**2 / 1000)
 
-def sim_debug(input: SimulationInput, result: Result) -> float:
-    if len(result.K) != len(input.a_terr):
-        result = result.expand_to_size(len(input.a_terr))
-    SQE_speed = 0
-    fuel_used = 0
-    last_V = input.V0
-    V = input.V0
-    generated_torque = 0
-    w = 0 # engine speed in [rad/s]
-    a = 0
-    print("clear; clc; close all;\n\na = [",end='')
-    current_gear_ratio = 0
-    for k in range(len(result.K)):
-        current_gear_ratio = input.transmission_gear_ratios[result.B[k]]
-        w = input.B * last_V * current_gear_ratio
-        generated_torque = input.interp1_torque(w)
-        a = input.A * current_gear_ratio * ((generated_torque*result.K[k]) - input.engine_friction - (input.engine_dynamic_friction*w) - (input.engine_brake_torque*(result.K[k]==0))) + input.a_terr[k] + input.drag_acceleration(last_V)
-        V = sqrt((last_V*last_V) + (2*a*input.distance_interval))
-        t = (V - last_V) / a
-        SQE_speed += (V - input.set_speed)**2
-        fuel_used += generated_torque * result.K[k] * w * t / (input.interp1_burn_efficiency(result.K[k]) * input.fuel_energy_density)
-        last_V = V
-
-
-        print(k, result.K[k], result.B[k], w, a, V, (V - input.set_speed)**2, generated_torque * result.K[k] * w * t / (input.interp1_burn_efficiency(result.K[k]) * input.fuel_energy_density), input.set_speed, sep=', ', end='')
+        if (w > input.gear_change_indicators[1]) and current_gear != input.transmission_number_of_gears - 1:
+            current_gear += 1
+        elif (w < input.gear_change_indicators[0]) and current_gear != 0:
+            current_gear -= 1
         
-        if k == len(result.K)-1:
-            print('];')
-        else:
-            print('; ', end='')
-    print("k = a(:, 1);\nK = a(:, 2);\nB = a(:, 3);\nw = a(:, 4);\nacc = a(:, 5);\nV = a(:, 6);\nsqe_Speed = a(:, 7);\nf = a(:, 8);\nsp = a(:, 9);\n\nfigure; hold on;\nplot(k, sp, '--k');\nplot(k, V, '-r');\nplot(k, acc, '-b');\nlegend('Wartość zadana', 'Prędkość', 'Przyspieszenie');\nxlabel('k');\nylabel('[m/s] lub [m/s^2]');\ntitle('Prędkość');\n\nfigure; hold on;\nplot(k, K, '-r');\nplot(k, B, '-b');\nlegend('Gaz', 'Bieg (od 0)');\nxlabel('k');\ntitle('Rozwiązanie');\n\nfigure; hold on;\nplot(k, w, '-r');\nlegend('Obroty silnika');\nxlabel('k');\nylabel('[rad/s]');\ntitle('Obroty silnika');\n\nfigure;\nsubplot(1, 2, 1);\nplot(k, sqe_Speed, '-r');\ntitle('SSE prędkość');\nsubplot(1, 2, 2);\nplot(k, f, 'b');\ntitle('Zużycie paliwa');")
-    return SQE_speed + fuel_used
-
-
-def generate_starting_result(input: SimulationInput, length: int) -> Result:
-    result = Result([0], [1])
-    if len(result.K) != len(input.a_terr):
-        result = result.expand_to_size(len(input.a_terr))
-    
-    SQE_speed = 0
-    fuel_used = 0
-    last_V = input.V0
-    V = input.V0
-    generated_torque = 0
-    current_gear_ratio = input.transmission_gear_ratios[result.B[0]]
-    w = input.B * last_V * current_gear_ratio
-    a = 0
-    gear_change_indicators = (input.engine_speed_range[0] + (input.engine_speed_range[1] - input.engine_speed_range[0])*0.1, input.engine_speed_range[1] - (input.engine_speed_range[1] - input.engine_speed_range[0])*0.1)
-    for k in range(len(result.K)):
-        if w > gear_change_indicators[1] and result.B[k] != input.transmission_number_of_gears-1:
-            result.B[k] += 1
-        elif w < gear_change_indicators[0] and result.B[k] != 0:
-            result.B[k] -= 1
-        if k != len(result.B)-1:
-            result.B[k+1] = result.B[k]
-        result.K[k] = (input.set_speed - V)
-        if result.K[k] > 1:
-            result.K[k] = 1
-        elif result.K[k] < 0:
-            result.K[k] = 0
-        current_gear_ratio = input.transmission_gear_ratios[result.B[k]]
-        w = input.B * last_V * current_gear_ratio
-        generated_torque = input.interp1_torque(w)
-        a = input.A * current_gear_ratio * ((generated_torque*result.K[k]) - input.engine_friction - (input.engine_dynamic_friction*w) - (input.engine_brake_torque*(result.K[k]==0))) + input.a_terr[k] + input.drag_acceleration(last_V)
-        V = sqrt((last_V*last_V) + (2*a*input.distance_interval))
-        t = (V - last_V) / a
-        SQE_speed += (V - input.set_speed)**2
-        fuel_used += generated_torque * result.K[k] * w * t / (input.interp1_burn_efficiency(result.K[k]) * input.fuel_energy_density)
-        last_V = V
-
-    return result.expand_to_size(length)
-
-
+    return SQE_speed + fuel_used, return_dict
 
 
 
@@ -355,28 +309,29 @@ def generate_starting_result(input: SimulationInput, length: int) -> Result:
 
 def main() -> None:
 
-    p = get_pigeon()
-    #p = get_240bx()
+    # p = get_pigeon()
+    p = get_240bx()
     t = Terrain([5]*200, 2)
-    inp = SimulationInput(p, t, 30, 5)
+    inp = SimulationInput(p, t, 30, 5, 15)
+    res = Result([15, 0])
 
-    res = generate_starting_result(inp, 10)
+    F, dct = sim(inp, res)
+    print(F)
 
-    print('# ', sim_debug(inp, res), sep='')
-    print('# ', sim(inp, res), sep='')
+    plt.figure()
+    plt.subplot(1, 3, 1)
+    plt.plot(dct["gaz"], label="gaz")
+    plt.plot(dct["bieg"], label="bieg")
+    plt.legend()
+    plt.subplot(1, 3, 2)
+    plt.plot(dct["w"], label="obroty")
+    plt.legend()
+    plt.subplot(1, 3, 3)
+    plt.plot(dct["V"], label="prędkosc")
+    plt.legend()
+    plt.show()
 
 
-    # t = 0
-    # n = 0
-    # sec = 10
-    # while t < sec*1e3:
-    #     t1 = time.perf_counter_ns()
-    #     sim(inp, res)
-    #     t2 = time.perf_counter_ns()
-    #     t += (t2-t1)/1e6
-    #     n += 1
-
-    # print(t/n, " ms", sep='')
 
 
 
