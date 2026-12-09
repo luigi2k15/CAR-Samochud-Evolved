@@ -238,7 +238,7 @@ class SimulationInput:
 
 
 
-class Result:
+class Solution:
     K: List[int]
 
     def __init__(self, K: List[int]):
@@ -246,11 +246,11 @@ class Result:
 
     def expand_to_size(self, n: int):
         l = len(self.K)
-        result = Result([0]*n)
+        solution = Solution([0]*n)
         for i in range(0, n):
             k = (i * l) // n
-            result.K[i] = self.K[k]
-        return result
+            solution.K[i] = self.K[k]
+        return solution
 
     def __repr__(self):
         return ">K"+repr(self.K)+"\n B"+repr(self.B)
@@ -259,11 +259,39 @@ class Result:
 
 
 
-def sim(input: SimulationInput, result: Result) -> Tuple[float, Dict]:
-    if len(result.K) != len(input.a_terr):
-        result = result.expand_to_size(len(input.a_terr))
+def sim(input: SimulationInput, solution: Solution) -> Tuple[float, float, bool, Dict]:
+    """
+    Function simulating cars behaviour over given terrain with given throttle inputs.
+
+    Returning dictionary containing vectors of values in every simulation step.
+
+    ```python
+    {
+        "gaz"   : throttle values
+        "bieg"  : gear number
+        "w"     : engine rotation speed [rad/s]
+        "a"     : acceleration [m/s^2]
+        "dt"    : time of each section [s]
+        "V"     : speed at the end of each section [m/s]
+        "paliwo": fuel used during each section [l]
+        "SQE_V" : square error of speed compared to target speed divided by 1000
+
+    }
+    ```
+
+    
+    :param input: Simulation data common for all simulations, containing terrain data, car specifications and more.
+    :type input: SimulationInput
+    :param solution: Solution to evaluate.
+    :type solution: Solution
+    :return: Sum of square errors / 1000, fuel used, whether solution is valid, dictionary full of useful stuff.
+    :rtype: Tuple[float, float, bool, Dict]
+    """
+    if len(solution.K) != len(input.a_terr):
+        solution = solution.expand_to_size(len(input.a_terr))
 
     return_dict = {"gaz":[], "bieg":[], "V":[], "w":[], "a":[], "dt":[], "paliwo":[], "SQE_V":[]}
+    is_valid = True
     
     SQE_speed = 0
     fuel_used = 0
@@ -275,9 +303,9 @@ def sim(input: SimulationInput, result: Result) -> Tuple[float, Dict]:
     current_gear = input.starting_gear
     current_gear_ratio = 0
     current_throttle = 0
-    for k in range(len(result.K)):
+    for k in range(len(solution.K)):
         current_gear_ratio = input.transmission_gear_ratios[current_gear]
-        current_throttle = result.K[k] / input.throttle_subdivision
+        current_throttle = solution.K[k] / input.throttle_subdivision
         w = input.B * last_V * current_gear_ratio
         generated_torque = input.interp1_torque(w)
         a = input.A * current_gear_ratio * ((generated_torque*current_throttle) - input.engine_friction - (input.engine_dynamic_friction*w) - (input.engine_brake_torque * (current_throttle == 0))) + input.a_terr[k] + input.drag_acceleration(last_V)
@@ -300,8 +328,11 @@ def sim(input: SimulationInput, result: Result) -> Tuple[float, Dict]:
             current_gear += 1
         elif (w < input.gear_change_indicators[0]) and current_gear != 0:
             current_gear -= 1
+
+        if (w > input.engine_speed_range[1]) or (w < input.engine_speed_range[0]):
+            is_valid = False
         
-    return SQE_speed + fuel_used, return_dict
+    return SQE_speed, fuel_used, is_valid, return_dict
 
 
 
@@ -313,10 +344,14 @@ def main() -> None:
     p = get_240bx()
     t = Terrain([5]*200, 2)
     inp = SimulationInput(p, t, 30, 5, 15)
-    res = Result([15, 0])
+    res = Solution([15, 0])
 
-    F, dct = sim(inp, res)
-    print(F)
+    start = time.perf_counter()
+    s, f, v, dct = sim(inp, res)
+    end = time.perf_counter()
+    dt = (end - start) * 1e3
+
+    print(f"Result:\n\tSSE_V: {s}\n\tfuel used: {f}\n\tis solution valid: {v}\ntime eleapsed: {dt} ms")
 
     plt.figure()
     plt.subplot(1, 3, 1)
@@ -330,10 +365,6 @@ def main() -> None:
     plt.plot(dct["V"], label="prędkosc")
     plt.legend()
     plt.show()
-
-
-
-
 
 
 
