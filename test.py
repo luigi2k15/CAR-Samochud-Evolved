@@ -3,6 +3,7 @@ from typing import Tuple, List, Dict
 from collections.abc import Callable
 from math import sqrt, sin, radians
 from matplotlib import pyplot as plt
+import random
 
 import time
 
@@ -239,8 +240,8 @@ class SimulationInput:
 
 
 class Solution (list):
-    def corrective_measures(self, input:SimulationInput) -> None:
-        mx = input.throttle_subdivision
+    def corrective_measures(self, sim_inp:SimulationInput) -> None:
+        mx = sim_inp.throttle_subdivision
         for i in range(len(self)):
             if self[i] < 0:
                 self[i] = 0
@@ -254,11 +255,78 @@ class Solution (list):
             k = (i * l) // n
             solution[i] = self[k]
         return solution
+    
+    @staticmethod
+    def generate_starting_solution(sim_inp: SimulationInput, method: int = 0):
+        """
+        Generates a solution. Hopefully.
+
+        ```
+        # number    method
+        # 1         Simulation based, proportional regulator with random gain between [0.5 - 1.5]
+        # other     Random
+        ```
+        
+        
+        :param sim_inp:  Simulation data common for all simulations, containing terrain data, car specifications and more.
+        :type sim_inp: SimulationInput
+        :param method: Generation method selection number
+        :type method: int
+        :return: Generated solution
+        :rtype: Solution
+        """
+
+        solution = Solution([0]*len(sim_inp.a_terr))
+
+        if method == 1:
+            SQE_speed = 0
+            fuel_used = 0
+            last_V = sim_inp.V0
+            V = sim_inp.V0
+            generated_torque = 0
+            w = 0 # engine speed in [rad/s]
+            a = 0
+            current_gear = sim_inp.starting_gear
+            current_gear_ratio = 0
+            current_throttle = 0
+
+            random_Kp = random.random() + 0.5 # 0.5 <-> 1.5
+            for k in range(len(solution)):
+                solution[k] = int((sim_inp.set_speed - V) * random_Kp * sim_inp.throttle_subdivision)
+                if solution[k] > sim_inp.throttle_subdivision:
+                    solution[k] = sim_inp.throttle_subdivision
+                elif solution[k] < 0:
+                    solution[k] = 0
+
+                current_gear_ratio = sim_inp.transmission_gear_ratios[current_gear]
+                current_throttle = solution[k] / sim_inp.throttle_subdivision
+                w = sim_inp.B * last_V * current_gear_ratio
+                generated_torque = sim_inp.interp1_torque(w)
+                a = sim_inp.A * current_gear_ratio * ((generated_torque*current_throttle) - sim_inp.engine_friction - (sim_inp.engine_dynamic_friction*w) - (sim_inp.engine_brake_torque * (current_throttle == 0))) + sim_inp.a_terr[k] + sim_inp.drag_acceleration(last_V)
+                V = (last_V*last_V) + (2*a*sim_inp.distance_interval)
+                if V < 0:
+                    V = 0
+                V = sqrt(V)
+                t = (V - last_V) / a
+                SQE_speed += (V - sim_inp.set_speed)**2 / 1000
+                fuel_used += generated_torque * current_throttle * w * t / (sim_inp.interp1_burn_efficiency(current_throttle) * sim_inp.fuel_energy_density)
+                last_V = V
+
+                if (w > sim_inp.gear_change_indicators[1]) and current_gear != sim_inp.transmission_number_of_gears - 1:
+                    current_gear += 1
+                elif (w < sim_inp.gear_change_indicators[0]) and current_gear != 0:
+                    current_gear -= 1
+
+        else: # RaNdOm SoLuTiOn
+            solution = Solution([random.randint(0, 15) for _ in range(len(sim_inp.a_terr))])
+            a = 0
+        
+        return solution
 
 
 
 
-def sim(input: SimulationInput, solution: Solution) -> Tuple[float, float, bool, Dict]:
+def sim(sim_inp: SimulationInput, solution: Solution) -> Tuple[float, float, bool, Dict]:
     """
     Function simulating cars behaviour over given terrain with given throttle inputs.
 
@@ -279,39 +347,43 @@ def sim(input: SimulationInput, solution: Solution) -> Tuple[float, float, bool,
     ```
 
     
-    :param input: Simulation data common for all simulations, containing terrain data, car specifications and more.
-    :type input: SimulationInput
+    :param sim_inp: Simulation data common for all simulations, containing terrain data, car specifications and more.
+    :type sim_inp: SimulationInput
     :param solution: Solution to evaluate.
     :type solution: Solution
     :return: Sum of square errors / 1000, fuel used, whether solution is valid, dictionary full of useful stuff.
     :rtype: Tuple[float, float, bool, Dict]
     """
-    if len(solution) != len(input.a_terr):
-        solution = solution.expand_to_size(len(input.a_terr))
+    if len(solution) != len(sim_inp.a_terr):
+        solution = solution.expand_to_size(len(sim_inp.a_terr))
 
     return_dict = {"gaz":[], "bieg":[], "V":[], "w":[], "a":[], "dt":[], "paliwo":[], "SQE_V":[]}
     is_valid = True
     
     SQE_speed = 0
     fuel_used = 0
-    last_V = input.V0
-    V = input.V0
+    last_V = sim_inp.V0
+    V = sim_inp.V0
     generated_torque = 0
     w = 0 # engine speed in [rad/s]
     a = 0
-    current_gear = input.starting_gear
+    current_gear = sim_inp.starting_gear
     current_gear_ratio = 0
     current_throttle = 0
     for k in range(len(solution)):
-        current_gear_ratio = input.transmission_gear_ratios[current_gear]
-        current_throttle = solution[k] / input.throttle_subdivision
-        w = input.B * last_V * current_gear_ratio
-        generated_torque = input.interp1_torque(w)
-        a = input.A * current_gear_ratio * ((generated_torque*current_throttle) - input.engine_friction - (input.engine_dynamic_friction*w) - (input.engine_brake_torque * (current_throttle == 0))) + input.a_terr[k] + input.drag_acceleration(last_V)
-        V = sqrt((last_V*last_V) + (2*a*input.distance_interval))
+        current_gear_ratio = sim_inp.transmission_gear_ratios[current_gear]
+        current_throttle = solution[k] / sim_inp.throttle_subdivision
+        w = sim_inp.B * last_V * current_gear_ratio
+        generated_torque = sim_inp.interp1_torque(w)
+        a = sim_inp.A * current_gear_ratio * ((generated_torque*current_throttle) - sim_inp.engine_friction - (sim_inp.engine_dynamic_friction*w) - (sim_inp.engine_brake_torque * (current_throttle == 0))) + sim_inp.a_terr[k] + sim_inp.drag_acceleration(last_V)
+        V = (last_V*last_V) + (2*a*sim_inp.distance_interval)
+        if V < 0:
+            V = 0
+            is_valid = False
+        V = sqrt(V)
         t = (V - last_V) / a
-        SQE_speed += (V - input.set_speed)**2 / 1000
-        fuel_used += generated_torque * current_throttle * w * t / (input.interp1_burn_efficiency(current_throttle) * input.fuel_energy_density)
+        SQE_speed += (V - sim_inp.set_speed)**2 / 1000
+        fuel_used += generated_torque * current_throttle * w * t / (sim_inp.interp1_burn_efficiency(current_throttle) * sim_inp.fuel_energy_density)
         last_V = V
 
         return_dict["gaz"].append(current_throttle)
@@ -320,15 +392,15 @@ def sim(input: SimulationInput, solution: Solution) -> Tuple[float, float, bool,
         return_dict["a"].append(a)
         return_dict["dt"].append(t)
         return_dict["V"].append(V)
-        return_dict["paliwo"].append(generated_torque * current_throttle * w * t / (input.interp1_burn_efficiency(current_throttle) * input.fuel_energy_density))
-        return_dict["SQE_V"].append((V - input.set_speed)**2 / 1000)
+        return_dict["paliwo"].append(generated_torque * current_throttle * w * t / (sim_inp.interp1_burn_efficiency(current_throttle) * sim_inp.fuel_energy_density))
+        return_dict["SQE_V"].append((V - sim_inp.set_speed)**2 / 1000)
 
-        if (w > input.gear_change_indicators[1]) and current_gear != input.transmission_number_of_gears - 1:
+        if (w > sim_inp.gear_change_indicators[1]) and current_gear != sim_inp.transmission_number_of_gears - 1:
             current_gear += 1
-        elif (w < input.gear_change_indicators[0]) and current_gear != 0:
+        elif (w < sim_inp.gear_change_indicators[0]) and current_gear != 0:
             current_gear -= 1
 
-        if (w > input.engine_speed_range[1]) or (w < input.engine_speed_range[0]):
+        if (w > sim_inp.engine_speed_range[1]) or (w < sim_inp.engine_speed_range[0]):
             is_valid = False
         
     return SQE_speed, fuel_used, is_valid, return_dict
@@ -337,21 +409,27 @@ def sim(input: SimulationInput, solution: Solution) -> Tuple[float, float, bool,
 
 
 
+
 def main() -> None:
+
+    random.seed(12)
 
     # p = get_pigeon()
     p = get_240bx()
     t = Terrain([5]*200, 2)
     inp = SimulationInput(p, t, 30, 5, 15)
-    res = Solution([15, 0])
-    res.corrective_measures(inp)
+    start = time.perf_counter()
+    res = Solution.generate_starting_solution(inp, 1)
+    end = time.perf_counter()
+    dt = (end - start) * 1e3
+    print("Starting solution timer: ", dt, " ms", sep='')
 
     start = time.perf_counter()
     s, f, v, dct = sim(inp, res)
     end = time.perf_counter()
     dt = (end - start) * 1e3
 
-    print(f"Result:\n\tSSE_V: {s}\n\tfuel used: {f}\n\tis solution valid: {v}\ntime eleapsed: {dt} ms")
+    print(f"Result:\n\tSSE_V: {s}\n\tfuel used: {f}\n\tis solution valid: {v}\nSimulation timer: {dt} ms")
 
     plt.figure()
     plt.subplot(1, 3, 1)
@@ -363,6 +441,7 @@ def main() -> None:
     plt.legend()
     plt.subplot(1, 3, 3)
     plt.plot(dct["V"], label="prędkosc")
+    plt.plot([inp.set_speed for _ in range(len(dct["V"]))], label="zadane")
     plt.legend()
     plt.show()
 
