@@ -238,23 +238,22 @@ class SimulationInput:
 
 
 
-class Solution:
-    K: List[int]
-
-    def __init__(self, K: List[int]):
-        self.K = K
+class Solution (list):
+    def corrective_measures(self, input:SimulationInput) -> None:
+        mx = input.throttle_subdivision
+        for i in range(len(self)):
+            if self[i] < 0:
+                self[i] = 0
+            elif self[i] > mx:
+                self[i] = mx
 
     def expand_to_size(self, n: int):
-        l = len(self.K)
+        l = len(self)
         solution = Solution([0]*n)
         for i in range(0, n):
             k = (i * l) // n
-            solution.K[i] = self.K[k]
+            solution[i] = self[k]
         return solution
-
-    def __repr__(self):
-        return ">K"+repr(self.K)+"\n B"+repr(self.B)
-            
 
 
 
@@ -287,7 +286,7 @@ def sim(input: SimulationInput, solution: Solution) -> Tuple[float, float, bool,
     :return: Sum of square errors / 1000, fuel used, whether solution is valid, dictionary full of useful stuff.
     :rtype: Tuple[float, float, bool, Dict]
     """
-    if len(solution.K) != len(input.a_terr):
+    if len(solution) != len(input.a_terr):
         solution = solution.expand_to_size(len(input.a_terr))
 
     return_dict = {"gaz":[], "bieg":[], "V":[], "w":[], "a":[], "dt":[], "paliwo":[], "SQE_V":[]}
@@ -303,9 +302,9 @@ def sim(input: SimulationInput, solution: Solution) -> Tuple[float, float, bool,
     current_gear = input.starting_gear
     current_gear_ratio = 0
     current_throttle = 0
-    for k in range(len(solution.K)):
+    for k in range(len(solution)):
         current_gear_ratio = input.transmission_gear_ratios[current_gear]
-        current_throttle = solution.K[k] / input.throttle_subdivision
+        current_throttle = solution[k] / input.throttle_subdivision
         w = input.B * last_V * current_gear_ratio
         generated_torque = input.interp1_torque(w)
         a = input.A * current_gear_ratio * ((generated_torque*current_throttle) - input.engine_friction - (input.engine_dynamic_friction*w) - (input.engine_brake_torque * (current_throttle == 0))) + input.a_terr[k] + input.drag_acceleration(last_V)
@@ -345,6 +344,7 @@ def main() -> None:
     t = Terrain([5]*200, 2)
     inp = SimulationInput(p, t, 30, 5, 15)
     res = Solution([15, 0])
+    res.corrective_measures(inp)
 
     start = time.perf_counter()
     s, f, v, dct = sim(inp, res)
