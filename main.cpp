@@ -3,13 +3,13 @@
 #include <chrono>
 #include "include/rng.h"
 #include "include/model.h"
+#include "include/SE.h"
 
 int main() {
-    rng.seed(12);
     // Car p = get_pigeon();
     Car p = get_240bx();
     Terrain t(std::vector(200, 5.0f), 2.0);
-    SimulationInput inp(p, t, 30.0, 5.0, 15);
+    SimulationInput inp(p, t, 30.0, 5.0);
     auto start = std::chrono::high_resolution_clock::now();
     Solution res = Solution::generate_starting_solution(inp, 1);
     auto end = std::chrono::high_resolution_clock::now();
@@ -38,11 +38,11 @@ int main() {
     std::cout << "\n\n" << std::endl;
     
     Terrain t2(std::vector(10, 5.0f), 2.0);
-    SimulationInput inp2(p, t2, 30.0, 5.0, 15);
+    SimulationInput inp2(p, t2, 30.0, 5.0);
 
-    Solution ds = Solution::generate_starting_solution(inp2, 2);
-    for (const int& f : ds.data) {std::cout << f << ", ";}; std::cout << '\n';
-    ds.smoothen();
+    Solution ds1(30, 0);
+    Solution ds2(30, 1);
+    Solution ds = solution_crossing(&ds1, &ds2, 0);
     for (const int& f : ds.data) {std::cout << f << ", ";}; std::cout << '\n';
 
 

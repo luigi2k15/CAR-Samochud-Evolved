@@ -56,11 +56,10 @@ float interpolate(const std::vector<float>& polynomial, const float x) {
     return result;
 }
 
-void Solution::corrective_measures(const SimulationInput& sim_inp) {
-    int mx = sim_inp.throttle_subdivision;
+void Solution::corrective_measures(void) {
     for (int& val : data) {
         if (val < 0) val = 0;
-        else if (val > mx) val = mx;
+        else if (val > THROTTLE_SUBDIVISIONS) val = THROTTLE_SUBDIVISIONS;
     }
 }
 
@@ -94,15 +93,15 @@ Solution Solution::generate_starting_solution(const SimulationInput& sim_inp, un
         std::uniform_real_distribution dist(0.5f, 1.5f);
         float random_Kp = dist(rng);
         for (size_t k = 0; k < n; ++k) {
-            int throttle_step = static_cast<int>((sim_inp.set_speed - V) * random_Kp * sim_inp.throttle_subdivision);
-            if (throttle_step > sim_inp.throttle_subdivision) {
-                throttle_step = sim_inp.throttle_subdivision;
+            int throttle_step = static_cast<int>((sim_inp.set_speed - V) * random_Kp * THROTTLE_SUBDIVISIONS);
+            if (throttle_step > THROTTLE_SUBDIVISIONS) {
+                throttle_step = THROTTLE_SUBDIVISIONS;
             } else if (throttle_step < 0) {
                 throttle_step = 0;
             }
             solution[k] = throttle_step;
             float current_gear_ratio = sim_inp.car.transmission_gear_ratios[current_gear];
-            float current_throttle = static_cast<float>(solution[k]) / sim_inp.throttle_subdivision;
+            float current_throttle = static_cast<float>(solution[k]) / static_cast<float>(THROTTLE_SUBDIVISIONS);
             float w = sim_inp.B * last_V * current_gear_ratio;
             float generated_torque = interpolate(sim_inp.car.engine_torque_polynomial, w);
             float brake_term = (solution[k] == 0) ? sim_inp.car.engine_brake_torque : 0.0f;
@@ -140,7 +139,7 @@ EvalResult sim_raw(const SimulationInput& sim_inp, const Solution& solution) {
     float fuel_used = 0.0;
     float last_V = sim_inp.V0;
     int current_gear = sim_inp.starting_gear;
-    const float inv_sub = 1.0 / sim_inp.throttle_subdivision;
+    const float inv_sub = 1.0f / static_cast<float>(THROTTLE_SUBDIVISIONS);
 
     for (size_t k = 0; k < n; ++k) {
         int throttle_int = (sol_len == n) ? solution[k] : solution[(k * sol_len) / n];
@@ -202,7 +201,7 @@ FullSimOutput sim_out(const SimulationInput& sim_inp, const Solution& solution) 
     float fuel_used = 0.0;
     float last_V = sim_inp.V0;
     int current_gear = sim_inp.starting_gear;
-    const float inv_sub = 1.0 / sim_inp.throttle_subdivision;
+    const float inv_sub = 1.0 / static_cast<float>(THROTTLE_SUBDIVISIONS);
 
     for (size_t k = 0; k < n; ++k) {
         int throttle_int = (sol_len == n) ? solution[k] : solution[(k * sol_len) / n];
