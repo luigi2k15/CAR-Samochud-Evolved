@@ -45,3 +45,16 @@ Solution solution_crossing(Solution* solution_1_p, Solution* solution_2_p, unsig
     }
     return result;
 }
+
+float distance_between(Solution* solution_1_p, Solution* solution_2_p) {
+    return std::inner_product(
+        solution_1_p->data.begin(), solution_1_p->data.end(),
+        solution_2_p->data.begin(),
+        0.0f, // Initial sum
+        std::plus<>(), // Accumulate operation (sum)
+        [](float a, float b) { // Element-wise operation (squared error)
+            float diff = a - b;
+            return diff * diff;
+        }
+    );
+}
