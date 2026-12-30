@@ -8,7 +8,8 @@
 int main() {
     // Car p = get_pigeon();
     Car p = get_240bx();
-    Terrain t(std::vector(200, 5.0f), 2.0);
+    std::vector<float> wek(200, 5.0);
+    Terrain t(wek, 2.0);
     SimulationInput inp(p, t, 30.0, 5.0);
     auto start = std::chrono::high_resolution_clock::now();
     Solution res = Solution::generate_starting_solution(inp, 1);
@@ -37,7 +38,8 @@ int main() {
 
     std::cout << "\n\n" << std::endl;
     
-    Terrain t2(std::vector(10, 5.0f), 2.0);
+    std::vector<float> wek2(10, 5.0f);
+    Terrain t2(wek2, 2.0);
     SimulationInput inp2(p, t2, 30.0, 5.0);
 
     Solution ds1(30, 0);
